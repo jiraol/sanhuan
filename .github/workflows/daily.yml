@@ -1,10 +1,8 @@
 name: 三环集团主力资金每日监听
-
 on:
   schedule:
     - cron: '15 8 * * 1-5'
   workflow_dispatch:
-
 jobs:
   check:
     runs-on: ubuntu-latest
