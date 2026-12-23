@@ -1,4 +1,4 @@
-# VERSION: v3.2 | 2026-12-24 | 手机粘贴友好版: 每行<=60字符, 推送带 [v3.2]
+# VERSION: v3.3 | 2026-12-24 | 手动启动必推自检消息, 推送带 [v3.3]
 name: 三环集团主力资金每日监听
 
 on:
@@ -20,7 +20,7 @@ jobs:
           import json, os
           import urllib.request as ur
           import urllib.parse as up
-          V = "v3.2"
+          V = "v3.3"
           UA = {"User-Agent": "Mozilla/5.0"}
           U1 = ("https://ftai.chat/ftshare-gateway/api/v1"
                 "/market/data/eastmoney-stock-flow"
@@ -40,7 +40,6 @@ jobs:
               raise RuntimeError("接口失败: " + e)
           def push(t, b):
               k = os.getenv("SERVERCHAN_KEY", "").strip()
-          
               if not k:
                   print("未配置 SERVERCHAN_KEY")
                   return
@@ -64,6 +63,7 @@ jobs:
           except Exception as e:
               t = "三环集团：数据抓取失败 [" + V + "]"
               push(t, "请手动查看 300408 资金流向。\n原因：" + str(e))
+          
               raise
           rows = []
           for r in reversed(recs):
@@ -104,12 +104,14 @@ jobs:
           else:
               lo_txt = "未取到"
           head = ("【三环集团 %s 主力资金打卡 | 规则 %s】\n"
-          
                   "主力净额 %.0f万 | 净比 %.2f%% | 超大单 %.0f万\n"
                   "收盘 %.2f | 最低 %s\n") % (
                       c["date"], V, c["main"] / 1e4,
                       c["main_pct"], c["super"] / 1e4,
                       c["close"], lo_txt)
+          print(V, c["date"], "连续", streak,
+                "主力万", round(c["main"]/1e4),
+                "净比", c["main_pct"])
           win = rows[-3:]
           lows = [r["low"] for r in win
                   if r["low"] is not None]
@@ -121,7 +123,7 @@ jobs:
                   lo = min(lows)
               else:
                   lo = min(r["close"] for r in win)
-              body = head + (
+              msg = (
                   "\n=== 操作点（第4天执行）===\n"
                   "1. 回踩3日最低价 %.2f 上方0.5%%-1%%"
                   "（约 %.2f-%.2f）且分时不破，买1/4仓；"
@@ -136,13 +138,24 @@ jobs:
                   "下单前请确认无新利空/停牌跌停，"
                   "或转发给我复核后再执行。（不构成投资建议）"
               ) % (lo, lo * 1.005, lo * 1.01, lo)
+              body = head + msg
               t = "[" + V + "] 三环集团：买点触发！连续3日主力转正"
               push(t, body)
           elif ok(c, rows[-2]):
-              body = (head + "\n单日合格，还差 %d 天触发买点，"
-                      "继续持币。") % (3 - streak)
+              msg = ("\n单日合格，还差 %d 天触发买点，"
+                     "继续持币。") % (3 - streak)
+              body = head + msg
               t = "[" + V + "] 三环集团：打卡第 %d 天" % streak
               push(t, body)
           else:
               print("未达标，静默")
+              ev = os.getenv("GITHUB_EVENT_NAME", "")
+              if ev == "workflow_dispatch":
+                  msg = ("\n今日未达标，不触发买点，"
+                         "继续持币。\n连续合格 %d 天\n") % streak
+                  body = (head + msg +
+                          "此条为手动启动自检，"
+                          "说明任务正常运行。")
+                  t = "[" + V + "] 三环集团：任务运行正常"
+                  push(t, body)
           PY
