@@ -1,0 +1,35 @@
+
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+三环集团(300408) 主力资金连续3日转正 自动打卡 + 提醒
+
+判定规则（4条同时满足算合格一天）：
+  1. 主力净流入 > 0 且 主力净比 >= 2.5%
+  2. 超大单净流入 >= 0
+  3. 收盘价 >= 前一日收盘价
+  4. 当日最低价 >= 前一日最低价
+连续3个交易日合格，且3日累计主力净流入 >= 1.5亿、第3天收盘 > 第1天收盘
+=> 触发买点提示：第4天回踩这3天最低价上方，买1/4仓；破这3天最低价止损。
+
+用法：
+  python3 三环集团_主力资金打卡.py            # 自动抓数据并判定
+  python3 三环集团_主力资金打卡.py --manual    # 手动输入4个数判定（接口不通时用）
+  python3 三环集团_主力资金打卡.py --test      # 用内置样例自测判定逻辑
+
+定时运行（Windows 任务计划程序 / macOS launchd / Linux cron），建议每天 16:10。
+仅依赖 Python 标准库。
+"""
+
+import csv
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime
+
+CODE = "300408"
+SECID = "0.300408"
+BASE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(BASE, "三环资金打卡记录.csv")
+UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
