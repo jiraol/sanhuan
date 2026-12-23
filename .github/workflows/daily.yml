@@ -1,3 +1,4 @@
+# VERSION: v3.1 | 2026-12-24 | 数据源: ftai.chat 资金流 + 腾讯日K | 所有推送标题带 [v3.1]
 name: 三环集团主力资金每日监听
 
 on:
@@ -17,17 +18,16 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, urllib.parse, urllib.request
-          UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
-          S = "0.300408"
-          def get(p):
-              for h in ("push2his.eastmoney.com", "push2delay.eastmoney.com"):
+          UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+          def fetch(url):
+              for _ in range(2):
                   try:
-                      req = urllib.request.Request("https://" + h + p, headers=UA)
+                      req = urllib.request.Request(url, headers=UA)
                       with urllib.request.urlopen(req, timeout=20) as r:
                           return json.loads(r.read().decode())
-                  except Exception:
-                      pass
-              raise RuntimeError("行情接口不可用")
+                  except Exception as e:
+                      err = str(e)
+              raise RuntimeError("接口失败 %s: %s" % (url[:60], err))
           def push(t, b):
               k = os.environ.get("SERVERCHAN_KEY", "").strip()
               if not k:
@@ -36,50 +36,27 @@ jobs:
               req = urllib.request.Request("https://sctapi.ftqq.com/%s.send" % k, data=d)
               with urllib.request.urlopen(req, timeout=15) as r:
                   print("推送状态", r.status)
-          def load():
-              f = get("/api/qt/stock/fflow/daykline/get?lmt=40&klt=101&secid=" + S + "&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63")["data"]
-              k = get("/api/qt/stock/kline/get?lmt=40&klt=101&fqt=1&secid=" + S + "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")["data"]
-              km = {x.split(",")[0]: x.split(",") for x in k.get("klines", [])}
-              out = {}
-              for x in f.get("klines", []):
-                  p = x.split(","); d = p[0]
-                  if d in km:
-                      q = km[d]
-                      out[d] = dict(date=d, main=float(p[1]), super=float(p[5]), main_pct=float(p[6]),
-                                    close=float(q[2]), low=float(q[4]))
-              return [out[d] for d in sorted(out)]
+          try:
+              ff = fetch("https://ftai.chat/ftshare-gateway/api/v1/market/data/eastmoney-stock-flow?symbol=300408&amp;page=1&amp;page_size=10")
+              recs = (ff.get("data") or {}).get("records") or []
+              if not recs: raise RuntimeError("资金流返回空")
+              kl = fetch("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz300408,day,,,10,qfq")
+              days = (((kl.get("data") or {}).get("sz300408") or {}).get("qfqday") or [])
+              lowmap = {x[0]: float(x[4]) for x in days}
+          except Exception as e:
+              push("三环集团：数据抓取失败 [v3.1]", "请手动查看 300408 资金流向。\n原因：%s" % e)
+              raise
+          rows = []
+          for r in reversed(recs):
+              d = r["trade_date"]
+              rows.append(dict(date=d, main=float(r["main_net"]), super=float(r["super_large_net"]),
+                               main_pct=float(r["main_pct"]), close=float(r["close_price"]),
+                               low=lowmap.get(d)))
+          if len(rows) < 2:
+              push("三环集团：数据抓取失败 [v3.1]", "有效交易日不足，请手动查看。")
+              raise RuntimeError("有效交易日不足")
           def ok(c, p):
               if not (c["main"] > 0 and c["main_pct"] >= 2.5): return False
               if c["super"] < 0: return False
-              if p and (c["close"] < p["close"] or c["low"] < p["low"]): return False
-              return True
-          try:
-              rows = load()
-          except Exception as e:
-              push("三环集团：数据抓取失败", "请手动打开东方财富查看 300408 资金流向。\n原因：%s" % e)
-              raise
-          streak, i = 0, len(rows) - 1
-          while i >= 1:
-              if not ok(rows[i], rows[i - 1]): break
-              streak += 1; i -= 1
-          c = rows[-1]
-          head = "【三环集团 %s 主力资金打卡】\n主力净额 %.0f万 | 净比 %.2f%% | 超大单 %.0f万\n收盘 %.2f | 最低 %.2f\n" % (
-              c["date"], c["main"]/1e4, c["main_pct"], c["super"]/1e4, c["close"], c["low"])
-          win = rows[-3:]
-          trig = streak >= 3 and sum(r["main"] for r in win) >= 1.5e8 and win[-1]["close"] > win[0]["close"]
-          if trig:
-              lo = min(r["low"] for r in win)
-              push("三环集团：买点触发！连续3日主力转正", head + (
-                  "\n=== 操作点（第4天执行）===\n"
-                  "1. 回踩这3天最低价 %.2f 元上方0.5%%-1%%（约 %.2f-%.2f）且分时不破，买1/4仓；高开2%%以上不追。\n"
-                  "2. 止损：有效跌破 %.2f 元无条件出，单笔亏损3%%-5%%。\n"
-                  "3. 第一目标63-65元先减一半，再看68-70；站稳60-62且主力仍净流入才补到1/2仓。\n"
-                  "4. 当日主力净流出超1亿或跌破59.31，信号失效。\n"
-                  "---\n固定规则自动触发，只认资金与价格数据，不判断突发消息面。\n"
-                  "下单前请确认无新利空/停牌跌停，或转发给我复核后再执行。（不构成投资建议）"
-              ) % (lo, lo*1.005, lo*1.01, lo))
-          elif ok(c, rows[-2] if len(rows) > 1 else None):
-              push("三环集团：打卡第 %d 天（暂不下单）" % streak, head + "\n单日合格，还差 %d 天触发买点，继续持币。" % (3 - streak))
-          else:
-              print("未达标，静默")
-          PY
+              if p and c["close"] < p["close"]: return False
+              if c["low"] is not None and p and p["low"] is not None
